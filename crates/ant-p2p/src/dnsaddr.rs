@@ -133,6 +133,15 @@ fn resolve_recursive<'a>(
 }
 
 fn build_resolver() -> TokioResolver {
+    // `read_system_conf` is `#[cfg(unix)]` / `#[cfg(target_os = "windows")]`
+    // only (it reads `/etc/resolv.conf` or the Windows equivalent); WASI
+    // has neither, so it always takes the same Cloudflare-anycast
+    // fallback this function already falls back to when the read fails
+    // natively (see the doc comment below — that fallback is exactly
+    // "no usable system config", which is the every-time case here).
+    #[cfg(target_os = "wasi")]
+    let (system_cfg, opts) = (ResolverConfig::cloudflare(), ResolverOpts::default());
+    #[cfg(not(target_os = "wasi"))]
     let (system_cfg, opts) = match hickory_resolver::system_conf::read_system_conf() {
         Ok(c) => c,
         Err(_) => (ResolverConfig::cloudflare(), ResolverOpts::default()),

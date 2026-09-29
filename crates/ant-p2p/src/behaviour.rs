@@ -34,9 +34,16 @@ use libp2p::multiaddr::Multiaddr;
 use libp2p::ping;
 use libp2p::swarm::dial_opts::DialOpts;
 use libp2p::swarm::{DialError, SwarmEvent};
-use libp2p::{dns, noise, tcp, yamux, PeerId, StreamProtocol, Swarm};
+use libp2p::{noise, yamux, PeerId, StreamProtocol, Swarm};
 #[cfg(not(target_os = "wasi"))]
-use libp2p::SwarmBuilder;
+use libp2p::{dns, tcp, SwarmBuilder};
+// The `libp2p` facade doesn't re-export `dns`/`tcp` for any wasm32
+// target (see the `Cargo.toml` comment on the direct dependency below);
+// depend on the same crates directly and alias them to the same names.
+#[cfg(target_os = "wasi")]
+use libp2p_dns as dns;
+#[cfg(target_os = "wasi")]
+use libp2p_tcp as tcp;
 use libp2p_stream::Control;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;

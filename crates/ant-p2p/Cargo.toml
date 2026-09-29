@@ -51,6 +51,19 @@ unsigned-varint.workspace = true
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 if-addrs = "0.15.0"
 
+# The top-level `libp2p` facade crate doesn't re-export its `tcp`/`dns`
+# module names for ANY wasm32 target (`#[cfg(not(target_arch =
+# "wasm32"))]` in its own `lib.rs`), even though `libp2p-tcp`/
+# `libp2p-dns`'s own `tokio` backends are only `feature = "tokio"`
+# gated, not wasm32-gated — they work fine, the facade just doesn't
+# offer the name there. `behaviour.rs`'s wasi `build_swarm` depends on
+# them directly instead (aliased to the same `tcp`/`dns` names the
+# non-wasi build gets from the facade). Same lockfile versions
+# `libp2p.workspace`'s "tcp"/"dns" features already resolve.
+[target.'cfg(target_os = "wasi")'.dependencies]
+libp2p-tcp = { version = "0.44.1", features = ["tokio"] }
+libp2p-dns = { version = "0.44.0", features = ["tokio"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
