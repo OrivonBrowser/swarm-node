@@ -67,6 +67,21 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 unsigned-varint = { version = "0.8.0", features = ["futures"] }
 
+
+# wasm32-wasip2 only: neither crate ships a WASI backend upstream.
+# - `fs2` 0.4.3 has no `sys` module at all for a target that is neither
+#   `unix` nor `windows`; vendored copy adds one (`vendor/fs2/src/wasi.rs`)
+#   where the whole-file locks `antd`/rusty-leveldb use are no-ops (one
+#   process owns the data dir under wasmtime/Orivon's host).
+# - `rusty-leveldb` 4.0.1 pins `errno = "0.2"`, and errno 0.2.8's WASI arm
+#   uses a nightly-only `feature(thread_local)` gate that fails on stable.
+#   errno 0.3.14 already has a real WASI backend and the same
+#   `errno::errno()`/`errno::Errno` API rusty-leveldb calls; the vendored
+#   copy only bumps that one version requirement.
+[patch.crates-io]
+fs2 = { path = "vendor/fs2" }
+rusty-leveldb = { path = "vendor/rusty-leveldb" }
+
 [workspace.lints.clippy]
 cast_possible_truncation = "allow"
 cast_possible_wrap = "allow"
