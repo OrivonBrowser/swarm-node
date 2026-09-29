@@ -29,6 +29,23 @@ impl RandomAccess for File {
     }
 }
 
+// WASI preview 2's std has no stable positional-read trait
+// (`std::os::wasi::fs::FileExt` exists but is gated behind the unstable
+// `wasi_ext` feature, unusable on stable). This process is single-threaded
+// under wasmtime/Orivon's host (the whole point of this port), so a
+// seek-then-read on a private `&File` borrow is exactly as safe as a real
+// pread would be here: nothing else can move the shared file position
+// between the two calls.
+#[cfg(target_os = "wasi")]
+impl RandomAccess for File {
+    fn read_at(&self, off: usize, dst: &mut [u8]) -> Result<usize> {
+        use std::io::{Seek, SeekFrom};
+        let mut f: &File = self;
+        f.seek(SeekFrom::Start(off as u64))?;
+        Ok(f.read(dst)?)
+    }
+}
+
 pub struct FileLock {
     pub id: String,
 }
