@@ -25,7 +25,6 @@ async-trait = "0.1.89"
 base64 = "0.22.1"
 futures = "0.3.31"
 hex.workspace = true
-if-addrs = "0.15.0"
 hickory-resolver = { version = "0.25.2", default-features = false, features = [
   "system-config",
   "tokio"
@@ -42,6 +41,15 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unsigned-varint.workspace = true
+
+# `if-addrs` assumes any non-Windows target has POSIX `getifaddrs`; WASI
+# has no interface-enumeration syscall at all (preview 2's sockets are
+# opaque handles), so it fails to compile there rather than degrading.
+# `underlay::LocalSubnets::from_interfaces` already has a designed-in
+# "enumeration failed" path (`None`, distinct from "no private
+# networks"), so wasi simply takes that path without calling the crate.
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+if-addrs = "0.15.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"

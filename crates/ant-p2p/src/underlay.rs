@@ -269,6 +269,7 @@ impl LocalSubnets {
     /// deliberately distinct from an empty set ("no private networks"),
     /// because the swarm loop purges its cached same-LAN underlays when
     /// the snapshot changes and a failed read is not a network move.
+    #[cfg(not(target_os = "wasi"))]
     pub(crate) fn from_interfaces() -> Option<Self> {
         match if_addrs::get_if_addrs() {
             Ok(ifs) => Some(Self::from_interface_list(ifs.into_iter().map(|i| {
@@ -284,6 +285,19 @@ impl LocalSubnets {
                 None
             }
         }
+    }
+
+    /// WASI preview 2 has no interface-enumeration syscall (its sockets
+    /// are opaque handles with no local-address introspection), so this
+    /// always takes the "enumeration failed" path above: same-LAN dialing
+    /// is simply never attempted under wasmtime/Orivon's host.
+    #[cfg(target_os = "wasi")]
+    pub(crate) fn from_interfaces() -> Option<Self> {
+        tracing::debug!(
+            target: "ant_p2p",
+            "enumerate local interfaces: not available under WASI preview 2"
+        );
+        None
     }
 
     /// Build from `(interface name, is up, address, prefix length)` rows,
