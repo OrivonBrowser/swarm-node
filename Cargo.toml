@@ -104,6 +104,15 @@ fs4 = { path = "vendor/fs4" }
 # covers spawn_blocking, spawn_mandatory_blocking, tokio::fs and
 # lookup_host at once, since all of them funnel through it.
 tokio = { path = "vendor/tokio" }
+# Step 3 runtime wall: futures-timer's global timer (used throughout
+# libp2p-core for every protocol timeout: identify/ping intervals,
+# connection idle-timeout, redial backoff, ...) spawns a background OS
+# thread lazily on first use; that spawn fails on wasm32-wasip2, and
+# every Delay becomes silently inert until the first poll panics
+# ("timer has gone away") — hit at runtime under wasmtime a few hundred
+# ms into a real run. Vendored copy's wasi.rs rebuilds Delay on
+# tokio::time::sleep instead (see its own doc comment).
+futures-timer = { path = "vendor/futures-timer" }
 
 [workspace.lints.clippy]
 cast_possible_truncation = "allow"
