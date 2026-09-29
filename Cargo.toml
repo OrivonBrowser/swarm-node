@@ -94,6 +94,9 @@ fs2 = { path = "vendor/fs2" }
 rusty-leveldb = { path = "vendor/rusty-leveldb" }
 if-watch = { path = "vendor/if-watch" }
 libp2p-dns = { path = "vendor/libp2p-dns" }
+# antd's own instance-lock (main.rs, `use fs4::{FileExt, TryLockError}`)
+# — same "neither unix nor windows" gap as fs2, same no-op-lock fix.
+fs4 = { path = "vendor/fs4" }
 
 [workspace.lints.clippy]
 cast_possible_truncation = "allow"

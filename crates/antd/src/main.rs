@@ -1324,11 +1324,19 @@ async fn shutdown_signal() {
         };
         tracing::info!(target: "antd", "received {sig}; shutting down");
     }
-    #[cfg(not(unix))]
+    #[cfg(all(not(unix), not(target_os = "wasi")))]
     {
         let _ = tokio::signal::ctrl_c().await;
         tracing::info!(target: "antd", "received Ctrl-C; shutting down");
     }
+    // `tokio::signal` is itself `#[cfg(not(target_os = "wasi"))]` (no
+    // POSIX signal-delivery model in a WASI guest). Under
+    // wasmtime/Orivon's host this process is stopped from outside —
+    // the host kills or drops the instance — never by a signal
+    // delivered into it, so this future simply never resolves; nothing
+    // in `main`'s shutdown-select ever picks this branch there.
+    #[cfg(target_os = "wasi")]
+    std::future::pending::<()>().await;
 }
 
 /// Resolve the optional `--record-chunks <DIR>` value to an absolute path
