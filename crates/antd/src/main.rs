@@ -420,7 +420,11 @@ struct IdentityFile {
     libp2p_keypair: Option<String>,
 }
 
-#[tokio::main]
+// wasm32-wasip2 has no real OS threads (this port is single-threaded by
+// design), so the runtime must be `current_thread` there; every other
+// target keeps the default multi-thread flavor unchanged.
+#[cfg_attr(not(target_os = "wasi"), tokio::main)]
+#[cfg_attr(target_os = "wasi", tokio::main(flavor = "current_thread"))]
 async fn main() -> Result<()> {
     let process_start = Instant::now();
     // Parse via `ArgMatches` (not the `Opt::parse()` shortcut) so the

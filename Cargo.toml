@@ -97,6 +97,13 @@ libp2p-dns = { path = "vendor/libp2p-dns" }
 # antd's own instance-lock (main.rs, `use fs4::{FileExt, TryLockError}`)
 # — same "neither unix nor windows" gap as fs2, same no-op-lock fix.
 fs4 = { path = "vendor/fs4" }
+# Step 2 (single-threaded runtime): `runtime::blocking::pool::spawn_task`
+# on wasi runs the blocking closure inline on the calling thread instead
+# of handing it to a worker-thread pool that can't exist under
+# wasm32-wasip2 (no thread-spawn host import there). One patch point
+# covers spawn_blocking, spawn_mandatory_blocking, tokio::fs and
+# lookup_host at once, since all of them funnel through it.
+tokio = { path = "vendor/tokio" }
 
 [workspace.lints.clippy]
 cast_possible_truncation = "allow"
