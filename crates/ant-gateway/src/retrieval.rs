@@ -4167,6 +4167,12 @@ fn random_boundary() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut seed = Vec::with_capacity(32);
+    // `std::process::id()` panics unconditionally on wasm32-wasip2 (no
+    // process-identity concept under WASI at all); harmless to drop here
+    // — the doc comment above already only wants uniqueness, and the
+    // monotonic counter plus nanosecond time below give that within one
+    // process regardless of what (if anything) mixes in across processes.
+    #[cfg(not(target_os = "wasi"))]
     seed.extend_from_slice(&std::process::id().to_le_bytes());
     seed.extend_from_slice(&COUNTER.fetch_add(1, Ordering::Relaxed).to_le_bytes());
     let now = std::time::SystemTime::now()

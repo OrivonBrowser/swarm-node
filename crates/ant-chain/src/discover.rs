@@ -313,9 +313,14 @@ fn persist_transfer_scan(data_dir: &std::path::Path, scan: &TransferScan) {
     // rename each other's half-written file into place.
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = transfer_scan_path(data_dir, scan.chain_id, &scan.node_eoa);
+    // `std::process::id()` panics on wasm32-wasip2 (no process identity);
+    // the counter alone still keeps the temp names unique within one process.
+    #[cfg(not(target_os = "wasi"))]
+    let pid = std::process::id();
+    #[cfg(target_os = "wasi")]
+    let pid = 0_u32;
     let tmp = path.with_extension(format!(
-        "json.{}.{}.tmp",
-        std::process::id(),
+        "json.{pid}.{}.tmp",
         WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let written = serde_json::to_vec_pretty(&file)

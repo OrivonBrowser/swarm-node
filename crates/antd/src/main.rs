@@ -546,7 +546,7 @@ async fn main() -> Result<()> {
         agent: AGENT.to_string(),
         protocol_version: PROTOCOL_VERSION,
         network_id: opt.network_id,
-        pid: std::process::id(),
+        pid: process_id(),
         started_at_unix,
         identity: IdentityInfo {
             eth_address: format!("0x{}", hex::encode(eth)),
@@ -1408,12 +1408,12 @@ fn acquire_instance_lock(lock_path: &Path) -> Result<File> {
     let mut writable = &file;
     writable.set_len(0).ok();
     writable.seek(SeekFrom::Start(0)).ok();
-    writeln!(writable, "{}", std::process::id()).ok();
+    writeln!(writable, "{}", process_id()).ok();
     tracing::info!(
         target: "antd",
         "acquired instance lock {} (pid {})",
         lock_path.display(),
-        std::process::id(),
+        process_id(),
     );
     Ok(file)
 }
@@ -3493,6 +3493,25 @@ fn unverified_logs_rpc(opt: &Opt) -> Option<String> {
 /// with the unverified source to fall back on for a wide span.
 fn scan_client(logs_rpc: String, unverified: Option<String>) -> ant_chain::ChainClient {
     ant_chain::ChainClient::new(logs_rpc).with_unverified_logs(unverified)
+}
+
+/// `std::process::id()` on `wasm32-wasip2`: there is no process-identity
+/// concept under WASI at all (`std::sys::process::unsupported` — the
+/// generic backend every unsupported-process target shares), so the real
+/// call unconditionally panics ("no pids on this platform") the first
+/// time anything calls it, native or not. Every use here is informational
+/// (a status field, an instance-lock file's contents, a log line) rather
+/// than load-bearing, so `0` is the honest wasi answer: "no pid to
+/// report", not a guess at one.
+fn process_id() -> u32 {
+    #[cfg(not(target_os = "wasi"))]
+    {
+        std::process::id()
+    }
+    #[cfg(target_os = "wasi")]
+    {
+        0
+    }
 }
 
 fn strip_0x(s: &str) -> &str {
