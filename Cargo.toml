@@ -84,10 +84,16 @@ unsigned-varint = { version = "0.8.0", features = ["futures"] }
 #   getifaddrs gap ant-p2p's own use of it hits). Vendored copy adds a
 #   `src/wasi.rs` arm that never observes an interface, matching what
 #   `libp2p-tcp` already tolerates via `Option<IfWatcher>`.
+# - `libp2p-dns`'s `tokio::Transport::system()` constructor (which ant
+#   itself never calls — always `Transport::custom` with an explicit
+#   `ResolverConfig`) unconditionally calls the same wasi-missing
+#   `read_system_conf`; gated it out on wasi so the crate compiles for a
+#   constructor ant doesn't use.
 [patch.crates-io]
 fs2 = { path = "vendor/fs2" }
 rusty-leveldb = { path = "vendor/rusty-leveldb" }
 if-watch = { path = "vendor/if-watch" }
+libp2p-dns = { path = "vendor/libp2p-dns" }
 
 [workspace.lints.clippy]
 cast_possible_truncation = "allow"
