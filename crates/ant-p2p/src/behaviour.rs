@@ -34,7 +34,9 @@ use libp2p::multiaddr::Multiaddr;
 use libp2p::ping;
 use libp2p::swarm::dial_opts::DialOpts;
 use libp2p::swarm::{DialError, SwarmEvent};
-use libp2p::{dns, noise, tcp, yamux, PeerId, StreamProtocol, Swarm, SwarmBuilder};
+use libp2p::{dns, noise, tcp, yamux, PeerId, StreamProtocol, Swarm};
+#[cfg(not(target_os = "wasi"))]
+use libp2p::SwarmBuilder;
 use libp2p_stream::Control;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -316,6 +318,14 @@ pub struct AntBehaviour {
     /// `NonRoutableGateway` and stays quiet, so leaving it always-on is
     /// safe — handlers in `apply_event` only ever *add* addresses, never
     /// reject existing ones.
+    ///
+    /// `libp2p::upnp` doesn't exist at all for `target_arch = "wasm32"`
+    /// (see its own `lib.rs`) — IGD/SSDP needs UDP multicast to the LAN
+    /// gateway, meaningless from inside a WASI component sandbox — so
+    /// this field, and every other `libp2p::upnp::*` use below, is
+    /// wasi-only absent. `ExternalAddrSource::Upnp` (the address-source
+    /// tag) stays defined on every target; nothing ever produces it here.
+    #[cfg(not(target_os = "wasi"))]
     upnp: libp2p::upnp::tokio::Behaviour,
 }
 
@@ -652,6 +662,7 @@ fn maybe_warn_no_external_address(swarm: &Swarm<AntBehaviour>, configured: &[Mul
 /// retract the address. Gateway-search failures are routine on hosts
 /// without `UPnP` (most cloud VMs, corporate NAT, CGNAT) and we log them at
 /// `debug` rather than nagging the operator.
+#[cfg(not(target_os = "wasi"))]
 fn handle_upnp_event(
     state: &mut SwarmState,
     swarm: &mut Swarm<AntBehaviour>,
@@ -2069,7 +2080,16 @@ pub async fn run(mut cfg: RunConfig) -> Result<(), RunError> {
         let ready = late_chain_rx.is_none();
         s.send_modify(|st| st.chain_ready = ready);
     }
+    // `tokio::signal` is `#[cfg(not(target_os = "wasi"))]` inside tokio
+    // itself (WASI has no POSIX signal-delivery model to hook into) —
+    // under wasmtime/Orivon's host this process is stopped from outside
+    // the guest (the host kills or drops the instance), never by a
+    // signal delivered into it, so a future that never resolves is the
+    // honest wasi equivalent: this select arm simply never fires there.
+    #[cfg(not(target_os = "wasi"))]
     let shutdown = tokio::signal::ctrl_c();
+    #[cfg(target_os = "wasi")]
+    let shutdown = std::future::pending::<std::io::Result<()>>();
     tokio::pin!(shutdown);
     let mut last_pipeline_sync = Instant::now()
         .checked_sub(PIPELINE_SYNC_INTERVAL)
@@ -4264,8 +4284,17 @@ fn build_accounting_snapshot(state: &SwarmState) -> AccountingSnapshotView {
 /// Cap on how many bytes any single file span inside a stewardship
 /// traversal may declare. Matches the gateway's serving ceiling rather
 /// than the conservative CLI joiner default, so stewardship works on
-/// real multi-GiB bzz content.
-const STEWARDSHIP_MAX_FILE_BYTES: usize = 16 * 1024 * 1024 * 1024;
+/// real multi-GiB bzz content. 16 GiB overflows `usize` on a 32-bit
+/// target (wasm32's pointers, and so `usize`, are 32 bits); there the
+/// cap is simply the largest span `usize` can express instead — still
+/// generous for this constant's purpose (a sanity ceiling, not a real
+/// requirement), and no other target this workspace builds for is
+/// 32-bit.
+const STEWARDSHIP_MAX_FILE_BYTES: usize = if usize::BITS >= 64 {
+    16 * 1024 * 1024 * 1024
+} else {
+    usize::MAX
+};
 
 /// Concurrent chunk probes / pushes during a stewardship check or
 /// re-upload. Same bound the upload pipeline uses for `PushChunk`
@@ -8164,6 +8193,7 @@ fn handle_swarm_event(
                 debug!(target: "ant_p2p", peer = ?peer_id, "dial error: {error}");
             }
         }
+        #[cfg(not(target_os = "wasi"))]
         SwarmEvent::Behaviour(AntBehaviourEvent::Upnp(ev)) => {
             handle_upnp_event(state, swarm, status, ev);
         }
@@ -8913,6 +8943,7 @@ fn handle_bootnode_dial(swarm: &mut Swarm<AntBehaviour>, state: &mut SwarmState,
 /// the host's `/etc/resolv.conf` entries, so DNSADDR resolution fails on cold
 /// start without a backup). On hosts with `/etc/resolv.conf` unreadable
 /// (Android / minimal containers) we fall through to Cloudflare-only.
+#[cfg(not(target_os = "wasi"))]
 fn resolver_config() -> dns::ResolverConfig {
     match hickory_resolver::system_conf::read_system_conf() {
         Ok((cfg, _)) => {
@@ -8929,6 +8960,19 @@ fn resolver_config() -> dns::ResolverConfig {
     }
 }
 
+/// `hickory_resolver::system_conf::read_system_conf` is `#[cfg(unix)]` /
+/// `#[cfg(target_os = "windows")]` only — it reads `/etc/resolv.conf` (or
+/// the Windows equivalent), and WASI has neither a filesystem convention
+/// nor an OS-level resolver config to read. Skip straight to the same
+/// Cloudflare-anycast fallback the non-wasi path already falls back to
+/// when the system read fails (e.g. the iOS simulator sandbox case noted
+/// above) — this is the every-time case here, not the fallback case.
+#[cfg(target_os = "wasi")]
+fn resolver_config() -> dns::ResolverConfig {
+    dns::ResolverConfig::cloudflare()
+}
+
+#[cfg(not(target_os = "wasi"))]
 fn build_swarm(
     keypair: Keypair,
     liveness: &LivenessConfig,
@@ -8975,6 +9019,67 @@ fn build_swarm(
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(u64::MAX)))
         .build();
     Ok(swarm)
+}
+
+/// `SwarmBuilder`'s fluent sugar (`.with_tokio()`, `.with_tcp(...)`) is
+/// only implemented for `not(target_arch = "wasm32")` (tokio path) or
+/// `feature = "wasm-bindgen"` (browser path) — libp2p-swarm 0.47 simply
+/// has no sugar for "real sockets, wasm32 target", which is exactly
+/// wasm32-wasip2's case. The pieces underneath the sugar (`Swarm::new`,
+/// `libp2p_swarm::Config::with_executor`, `libp2p_tcp::tokio::Transport`,
+/// `libp2p_dns::tokio::Transport`) are each only `feature = "tokio"`
+/// gated, not wasm32-gated, so this reassembles the exact same transport
+/// (TCP -> noise -> yamux, then DNS) and swarm the sugar above builds,
+/// just without the typestate builder. No UPnP behaviour (see
+/// `AntBehaviour::upnp`'s doc comment) and no built-in executor
+/// constructor (`with_tokio_executor` is itself wasi-excluded upstream,
+/// same reason as the sugar) — `Config::with_executor` takes any
+/// `Fn(Pin<Box<dyn Future<...>>>)`, so a plain closure over `tokio::spawn`
+/// reproduces it.
+#[cfg(target_os = "wasi")]
+fn build_swarm(
+    keypair: Keypair,
+    liveness: &LivenessConfig,
+) -> Result<Swarm<AntBehaviour>, RunError> {
+    use libp2p::core::muxing::StreamMuxerBox;
+    use libp2p::core::transport::Transport;
+    use libp2p::core::upgrade::Version;
+
+    let id_cfg = identify::Config::new(AGENT.to_string(), keypair.public())
+        .with_agent_version(AGENT.to_string())
+        .with_push_listen_addr_updates(true);
+    let behaviour = AntBehaviour {
+        stream: libp2p_stream::Behaviour::default(),
+        identify: identify::Behaviour::new(id_cfg),
+        ping: ping::Behaviour::new(
+            ping::Config::new()
+                .with_interval(liveness.ping_interval)
+                .with_timeout(liveness.ping_timeout),
+        ),
+    };
+
+    let local_peer_id = PeerId::from(keypair.public());
+
+    let noise_cfg = noise::Config::new(&keypair)
+        .map_err(|e| std::io::Error::other(format!("noise: {e}")))?;
+    let tcp_transport = tcp::tokio::Transport::new(tcp::Config::default())
+        .upgrade(Version::V1Lazy)
+        .authenticate(noise_cfg)
+        .multiplex(yamux::Config::default())
+        .map(|(p, c), _| (p, StreamMuxerBox::new(BoundedClose::new(c))));
+    let transport = dns::tokio::Transport::custom(
+        tcp_transport,
+        resolver_config(),
+        dns::ResolverOpts::default(),
+    )
+    .boxed();
+
+    let swarm_cfg = libp2p::swarm::Config::with_executor(|fut| {
+        tokio::spawn(fut);
+    })
+    .with_idle_connection_timeout(Duration::from_secs(u64::MAX));
+
+    Ok(Swarm::new(transport, behaviour, local_peer_id, swarm_cfg))
 }
 
 /// Forward decoded lurker messages to a subscriber's ack channel.
