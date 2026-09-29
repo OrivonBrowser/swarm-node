@@ -78,9 +78,16 @@ unsigned-varint = { version = "0.8.0", features = ["futures"] }
 #   errno 0.3.14 already has a real WASI backend and the same
 #   `errno::errno()`/`errno::Errno` API rusty-leveldb calls; the vendored
 #   copy only bumps that one version requirement.
+# - `if-watch` (via libp2p-tcp) has no wasi backend either: its own
+#   "generic" fallback needs `async-io` (whose `polling` dependency has
+#   zero WASI support, a hard compile_error) and `if-addrs` (the same
+#   getifaddrs gap ant-p2p's own use of it hits). Vendored copy adds a
+#   `src/wasi.rs` arm that never observes an interface, matching what
+#   `libp2p-tcp` already tolerates via `Option<IfWatcher>`.
 [patch.crates-io]
 fs2 = { path = "vendor/fs2" }
 rusty-leveldb = { path = "vendor/rusty-leveldb" }
+if-watch = { path = "vendor/if-watch" }
 
 [workspace.lints.clippy]
 cast_possible_truncation = "allow"
