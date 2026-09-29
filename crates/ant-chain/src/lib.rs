@@ -35,7 +35,11 @@ pub use transport::{ChainTransport, SharedChainTransport, RETRYABLE_ERROR_CODE};
 
 #[derive(Debug, Error)]
 pub enum RpcError {
-    #[cfg(feature = "chain-rpc")]
+    // Only the non-wasi `ChainClient::rpc` ever produces this: on wasi
+    // there is no `reqwest` in the dependency graph at all (see
+    // `ChainClient` below), so a can't-serve/no-transport answer there
+    // is a plain `Rpc(String)`, not this variant.
+    #[cfg(all(feature = "chain-rpc", not(target_os = "wasi")))]
     #[error("http: {0}")]
     Http(#[from] reqwest::Error),
     #[error("rpc: {0}")]
@@ -101,7 +105,7 @@ pub const GNOSIS_BZZ_WXDAI_POOL: &str = "0x7583b9C573FA4FB5Ea21C83454939c4Cf6aac
 pub const CREATE2_DEPLOYER: &str = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
 
 /// Cheap to clone: the HTTP client and the transport are shared handles.
-#[cfg(feature = "chain-rpc")]
+#[cfg(all(feature = "chain-rpc", not(target_os = "wasi")))]
 #[derive(Clone)]
 pub struct ChainClient {
     url: String,
@@ -116,7 +120,7 @@ pub struct ChainClient {
     unverified_logs: Option<std::sync::Arc<ChainClient>>,
 }
 
-#[cfg(feature = "chain-rpc")]
+#[cfg(all(feature = "chain-rpc", not(target_os = "wasi")))]
 impl ChainClient {
     pub fn new(url: impl Into<String>) -> Self {
         Self {
@@ -130,6 +134,101 @@ impl ChainClient {
         }
     }
 
+    /// Issue one JSON-RPC request and return the parsed response body.
+    ///
+    /// **This is the single seam every chain request in this crate goes
+    /// through** (issue #77). With no host transport installed it is the
+    /// plain `POST <url>` path, byte for byte what ant did before. With
+    /// one installed the host answers first, and a can't-serve reply —
+    /// `None`, or a retryable [`RETRYABLE_ERROR_CODE`] carrying the
+    /// backend's covered window — falls through to the URL here rather
+    /// than reaching the caller (an empty result would silently truncate
+    /// batch discovery).
+    pub(crate) async fn rpc(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, RpcError> {
+        if let Some(t) = self.transport.clone() {
+            match Self::ask_host(t, body.to_string()).await {
+                Ok(v) => return Ok(v),
+                Err(reason) => tracing::debug!(
+                    target: "ant-chain",
+                    method = body.get("method").and_then(serde_json::Value::as_str).unwrap_or("?"),
+                    reason,
+                    "host chain transport can't serve; falling back to the configured RPC URL",
+                ),
+            }
+        }
+        Ok(self
+            .http
+            .post(&self.url)
+            .json(body)
+            .send()
+            .await?
+            .json()
+            .await?)
+    }
+}
+
+// wasi has no `reqwest` in the dependency graph at all (see
+// `Cargo.toml`: reqwest's wasm backend is architecture-gated, not
+// target_os-gated, so it compiles the wrong, browser-`fetch`-based
+// client for wasm32-wasip2 rather than failing outright). `ChainClient`
+// here keeps the exact same public surface — every `eth_*` method below
+// is shared, unmodified, across both variants, since they all go through
+// `rpc()` — but answers only through a host-installed
+// `SharedChainTransport` (issue #77's mobile-embedder seam), which is
+// what Orivon's own host is expected to install. No transport installed
+// (antd itself never calls `with_transport`) means every chain request
+// errors instead of reaching a network antd cannot open a socket for
+// itself under this port; every call site already treats a chain error
+// as "not confirmed" / "not configured" rather than fatal.
+#[cfg(all(feature = "chain-rpc", target_os = "wasi"))]
+#[derive(Clone)]
+pub struct ChainClient {
+    url: String,
+    transport: Option<SharedChainTransport>,
+    unverified_logs: Option<std::sync::Arc<ChainClient>>,
+}
+
+#[cfg(all(feature = "chain-rpc", target_os = "wasi"))]
+impl ChainClient {
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            transport: None,
+            unverified_logs: None,
+        }
+    }
+
+    pub(crate) async fn rpc(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, RpcError> {
+        if let Some(t) = self.transport.clone() {
+            match Self::ask_host(t, body.to_string()).await {
+                Ok(v) => return Ok(v),
+                Err(reason) => {
+                    return Err(RpcError::Rpc(format!(
+                        "host chain transport can't serve ({reason}), and no direct HTTP \
+                         client is available under WASI preview 2"
+                    )))
+                }
+            }
+        }
+        Err(RpcError::Rpc(
+            "no chain transport installed; wasm32-wasip2 antd has no reqwest/direct-HTTP \
+             fallback (see Cargo.toml)"
+                .to_string(),
+        ))
+    }
+}
+
+// Shared across both `ChainClient` variants above: neither `ask_host`
+// nor any `eth_*` method touches `reqwest` directly, only `self.rpc()`
+// (which does, on the non-wasi variant, and doesn't on wasi).
+#[cfg(feature = "chain-rpc")]
+impl ChainClient {
     /// Give the wallet's transfer scan an explicitly unverified source
     /// (`None` clears it): a single provider that serves the whole history
     /// in one `eth_getLogs`, where this client is the verified route (e.g.
@@ -192,41 +291,6 @@ impl ChainClient {
     pub fn with_transport(mut self, transport: Option<SharedChainTransport>) -> Self {
         self.transport = transport;
         self
-    }
-
-    /// Issue one JSON-RPC request and return the parsed response body.
-    ///
-    /// **This is the single seam every chain request in this crate goes
-    /// through** (issue #77). With no host transport installed it is the
-    /// plain `POST <url>` path, byte for byte what ant did before. With
-    /// one installed the host answers first, and a can't-serve reply —
-    /// `None`, or a retryable [`RETRYABLE_ERROR_CODE`] carrying the
-    /// backend's covered window — falls through to the URL here rather
-    /// than reaching the caller (an empty result would silently truncate
-    /// batch discovery).
-    pub(crate) async fn rpc(
-        &self,
-        body: &serde_json::Value,
-    ) -> Result<serde_json::Value, RpcError> {
-        if let Some(t) = self.transport.clone() {
-            match Self::ask_host(t, body.to_string()).await {
-                Ok(v) => return Ok(v),
-                Err(reason) => tracing::debug!(
-                    target: "ant-chain",
-                    method = body.get("method").and_then(serde_json::Value::as_str).unwrap_or("?"),
-                    reason,
-                    "host chain transport can't serve; falling back to the configured RPC URL",
-                ),
-            }
-        }
-        Ok(self
-            .http
-            .post(&self.url)
-            .json(body)
-            .send()
-            .await?
-            .json()
-            .await?)
     }
 
     /// Run the host transport on the runtime's blocking pool (the

@@ -25,10 +25,6 @@ k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
 # that overflow u128 (a 17-decimal BZZ token + 24-bit depth combo
 # routinely lands in u256 territory).
 primitive-types = { version = "0.14.0", default-features = false }
-reqwest = { version = "0.12.23", default-features = false, features = [
-  "json",
-  "rustls-tls"
-], optional = true }
 # RLP encoding for raw transactions; tiny no_std-friendly crate so we
 # don't pull in the whole alloy / ethers stack just for one struct.
 rlp = "0.6.1"
@@ -43,15 +39,31 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
+# `reqwest`'s wasm backend is selected by `cfg(target_arch = "wasm32")`
+# alone (no `target_os` check — see its own `src/lib.rs`), so on
+# `wasm32-wasip2` it silently compiles the browser `fetch()`/`web-sys`
+# client instead of failing to build, and that client isn't `Send` and
+# has no WASI runtime to call into anyway. `ChainClient` (below) already
+# has a second transport — a host-installed `SharedChainTransport`
+# (issue #77), built for exactly this "no native HTTP stack" case for
+# `ant-ffi`'s mobile embedders — so on wasi it drops `reqwest` and the
+# direct-HTTP fallback entirely and answers only through that hook,
+# which Orivon's own host is expected to install.
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+reqwest = { version = "0.12.23", default-features = false, features = [
+  "json",
+  "rustls-tls"
+], optional = true }
+
 [dev-dependencies]
 primitive-types = { version = "0.14.0", default-features = false }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
-# `chain-rpc` brings in `reqwest` and the `ChainClient` / `Wallet` async
-# methods that drive a JSON-RPC node. Off-by-default for embedders that
-# only need the local-compute helpers (EIP-712 cheque signing,
-# transaction RLP, calldata builders) — `ant-ffi` is the canonical such
-# embedder, since the iOS smoke-test app only downloads chunks and
+# `chain-rpc` brings in `ChainClient` / `Wallet` and the async methods
+# that drive a JSON-RPC node (plus, off wasi, `reqwest`). Off-by-default
+# for embedders that only need the local-compute helpers (EIP-712 cheque
+# signing, transaction RLP, calldata builders) — the iOS smoke-test app
+# is the canonical such embedder, since it only downloads chunks and
 # never publishes a tx.
 [features]
 default = ["chain-rpc"]
