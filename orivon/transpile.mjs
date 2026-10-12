@@ -32,7 +32,7 @@ const ASYNC_IMPORTS = [
 ]
 const ASYNC_EXPORTS = ['wasi:cli/run#run']
 
-const [componentPath, outDir, name = 'antd'] = process.argv.slice(2)
+const [componentPath, outDir, name = 'swarm-node'] = process.argv.slice(2)
 if (!componentPath || !outDir) {
   console.error('usage: node transpile.mjs <component.wasm> <out-dir> [name]')
   process.exit(1)

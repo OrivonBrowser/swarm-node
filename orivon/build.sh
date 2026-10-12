@@ -43,10 +43,10 @@ WASM="$CARGO_TARGET_DIR/wasm32-wasip2/release/antd.wasm"
 [ -f "$WASM" ] || { echo "build.sh: $WASM was not produced" >&2; exit 1; }
 
 mkdir -p "$OUT_DIR"
-cp "$WASM" "$OUT_DIR/antd.wasm"
+cp "$WASM" "$OUT_DIR/swarm-node.wasm"
 cp "$REPO/LICENSE-APACHE" "$OUT_DIR/LICENSE"
 
 # Transpile exactly as the host's own transpile command does; see transpile.mjs.
-node "$HERE/transpile.mjs" "$OUT_DIR/antd.wasm" "$OUT_DIR/antd.p2" antd
+node "$HERE/transpile.mjs" "$OUT_DIR/swarm-node.wasm" "$OUT_DIR/swarm-node.p2" swarm-node
 
-echo "build.sh: $OUT_DIR/antd.wasm and $OUT_DIR/antd.p2/ written"
+echo "build.sh: $OUT_DIR/swarm-node.wasm and $OUT_DIR/swarm-node.p2/ written"

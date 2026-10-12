@@ -17,7 +17,7 @@ export RUSTUP_HOME=...      # rustup install, stable toolchain with the wasm32-w
 export CARGO_HOME=...
 export WASI_SDK_PATH=...    # wasi-sdk 34 or later
 export ORIVON_JCO_DIR=...   # npm prefix with @bytecodealliance/jco-transpile@0.15.0
-orivon/build.sh             # dist/antd.wasm, dist/antd.p2/, dist/LICENSE
+orivon/build.sh             # dist/swarm-node.wasm, dist/swarm-node.p2/, dist/LICENSE
 ```
 
 `CARGO_TARGET_DIR`, `OUT_DIR` and `CARGO_JOBS` (default 2) are optional. Built with rustc 1.98.1; the
@@ -29,7 +29,7 @@ Run it outside Orivon:
 
 ```sh
 wasmtime run -S inherit-network=y -S allow-ip-name-lookup=y -S tcp=y -S udp=y \
-  --dir <data-dir>::/data dist/antd.wasm --config=/data/ant.yaml --no-control-socket --no-disk-cache
+  --dir <data-dir>::/data dist/swarm-node.wasm --config=/data/ant.yaml --no-control-socket --no-disk-cache
 ```
 
 ## Commits on top of v0.5.64
@@ -50,6 +50,27 @@ wasmtime run -S inherit-network=y -S allow-ip-name-lookup=y -S tcp=y -S udp=y \
 14. `Cargo.lock` follows the direct dependencies and the `futures-timer` and `tokio` patches.
 15. `fs4` vendored: `available_space` answers `Unsupported` on WASI (the disk cache calls it).
 16. `orivon/`: this file, `build.sh` and `transpile.mjs`.
+
+## Node memory
+
+Measured under wasmtime 49 with the probe config (`swap-enable: false`, `--no-disk-cache`, mainnet,
+100 peers): about 60 MB resident at steady state, 59 MB at 79 peers and 61 MB after serving the probe
+chunks. A first start on a cold wasmtime compilation cache showed about 300 MB while wasmtime compiled
+the 12.7 MB component; later starts begin at about 53 MB.
+
+- `cache-capacity` (a chunk count, `--cache-capacity` or the same key in the YAML config) bounds the
+  persistent disk cache (`chunks.sqlite`), sized as chunks x 4096 bytes, default 10 GB
+  (`--disk-cache-max-gb`). It does not touch memory. On WASI the disk cache cannot open
+  (`io: Not supported (os error 58)`), antd logs a warning and runs with the memory tier alone, so the
+  key has no effect in this build. A run with `cache-capacity: 20000` showed the same RSS, with and
+  without `--no-disk-cache`.
+- The in-memory chunk cache is an LRU of `DEFAULT_CAPACITY` = 8192 slots, fixed at compile time
+  (`InMemoryChunkCache::with_default_capacity()` in `crates/antd/src/main.rs`); no flag or config key
+  sets it. Each slot holds span plus payload, 4104 bytes, so a full default cache is about 33.6 MB
+  (32 MiB) plus a hundred bytes of bookkeeping per slot.
+- A light node holding 20,000 chunks would hold 20,000 x 4104 = 82.1 MB (78 MiB), about 84 MB with
+  bookkeeping, on top of the roughly 60 MB baseline. Reaching that needs a code change to make the
+  slot count configurable; today the cap is 8192.
 
 ## Known limits
 
