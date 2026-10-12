@@ -230,6 +230,18 @@ where
   statvfs(path).map(|stat| stat.available_space)
 }
 
+/// WASI preview 2 has no `statvfs` equivalent, so the free space of a
+/// volume cannot be read: the same `Unsupported` answer a filesystem
+/// without the call would give, which `ant-retrieval`'s disk cache
+/// already treats as "unknown" (`None`).
+#[cfg(target_os = "wasi")]
+pub fn available_space<P>(_path: P) -> std::io::Result<u64>
+where
+  P: AsRef<std::path::Path>,
+{
+  Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
 /// Returns the total space in bytes in the file system containing the provided
 /// path.
 #[cfg(any(unix, windows))]
