@@ -33,9 +33,11 @@ export CARGO_TARGET_DIR
 export PATH="$RUSTUP_HOME/toolchains/stable-x86_64-unknown-linux-gnu/bin:$PATH"
 export CC_wasm32_wasip2="$WASI_SDK_PATH/bin/clang"
 export AR_wasm32_wasip2="$WASI_SDK_PATH/bin/llvm-ar"
-export CFLAGS_wasm32_wasip2="--sysroot=$WASI_SDK_PATH/share/wasi-sysroot -Wno-error=incompatible-pointer-types"
+# The published files must not carry the builder's directories: every local path is mapped to a
+# fixed name, and symbol names are stripped.
+export CFLAGS_wasm32_wasip2="--sysroot=$WASI_SDK_PATH/share/wasi-sysroot -Wno-error=incompatible-pointer-types -ffile-prefix-map=$CARGO_HOME=/cargo -ffile-prefix-map=$REPO=/src -ffile-prefix-map=$WASI_SDK_PATH=/wasi-sdk"
 # tokio refuses its `net` feature on wasm32-wasip2 unless this cfg is set.
-export RUSTFLAGS="--cfg tokio_unstable"
+export RUSTFLAGS="--cfg tokio_unstable -C strip=symbols --remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$RUSTUP_HOME=/rustup --remap-path-prefix=$REPO=/src"
 
 ( cd "$REPO" && cargo build --target wasm32-wasip2 -p antd --bin antd --release -j "$CARGO_JOBS" --ignore-rust-version )
 
